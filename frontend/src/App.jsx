@@ -3,7 +3,7 @@ import {Routes,Route,Navigate,NavLink,useNavigate} from 'react-router-dom';
 import axios from 'axios';
 import {LayoutDashboard,Users,Building2,CalendarCheck,CalendarDays,Wallet,ClipboardCheck,Megaphone,LogOut,Menu,X,Search,Bell,Plus,ArrowUpRight,Clock3,CheckCircle2,UserRound,BriefcaseBusiness,TrendingUp} from 'lucide-react';
 
-const API=axios.create({baseURL:'http://localhost:5000/api'});
+const API=axios.create({baseURL:'http://staffsync-scva.onrender.com/api'});
 API.interceptors.request.use(c=>{const t=localStorage.getItem('staffsync_token');if(t)c.headers.Authorization=`Bearer ${t}`;return c;});
 const nav=[['Overview','/',LayoutDashboard],['Employees','/employees',Users],['Departments','/departments',Building2],['Attendance','/attendance',CalendarCheck],['Leave Management','/leaves',CalendarDays],['Payroll','/payroll',Wallet],['Performance','/performance',TrendingUp],['Work Shifts','/shifts',Clock3],['Announcements','/announcements',Megaphone]];
 const money=n=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:0}).format(n||0);

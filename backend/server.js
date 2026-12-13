@@ -7,7 +7,7 @@ import jwt from 'jsonwebtoken';
 
 dotenv.config();
 const app = express();
-app.use(cors({ origin: process.env.CLIENT_URL || 'http://localhost:5173' }));
+app.use(cors({ origin: process.env.CLIENT_URL || 'https://staffsync-flax.vercel.app' }));
 app.use(express.json());
 
 const userSchema = new mongoose.Schema({ name:{type:String,required:true}, email:{type:String,required:true,unique:true}, password:{type:String,required:true}, role:{type:String,enum:['Admin','HR','Manager','Employee'],default:'Employee'}, department:{type:String,default:''}, jobTitle:{type:String,default:''}, phone:{type:String,default:''}, salary:{type:Number,default:0}, active:{type:Boolean,default:true} },{timestamps:true});
