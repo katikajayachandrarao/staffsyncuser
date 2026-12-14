@@ -1,6 +1,6 @@
 # StaffSync – HR management starter
 
-StaffSync is a React/Vite frontend with an Express API and MongoDB. The existing public demo uses Vercel for the frontend and Render for the API. Use synthetic data only: this MVP still needs a full security and privacy review before real employee records belong in it.
+StaffSync is a React/Vite frontend with an Express API and MongoDB. The existing public demo uses Vercel for the frontend and API. Use synthetic data only: this MVP still needs a full security and privacy review before real employee records belong in it.
 
 ## Local setup
 
@@ -17,12 +17,12 @@ Keep `.env` files and secrets out of GitHub. Frontend variables are public after
 ## Existing demo deployment
 
 - Frontend: `https://staffsync-flax.vercel.app`
-- API: `https://staffsync-scva.onrender.com`
+- API: `https://staffsync-api-delta.vercel.app`
 - API health check: `/api/health`
 
-The frontend reads `VITE_API_URL` when set and otherwise uses the existing Render API URL. Deployments connected to the `main` branch update automatically when changes are pushed to GitHub. Keep Render `CLIENT_URL` set to the exact Vercel origin.
+The frontend reads `VITE_API_URL` when set and otherwise uses the Vercel API URL. Deployments connected to the `main` branch update automatically when changes are pushed to GitHub. The Vercel API project requires `MONGODB_URI`, `JWT_SECRET`, and `BOOTSTRAP_SECRET` in its Production environment. Add these in Vercel project settings; never commit them. Its CORS fallback is the exact Vercel frontend origin.
 
-The first Admin account now requires `BOOTSTRAP_SECRET` in Render's environment settings. Set this to a random value in Render before creating an account in an empty database. Enter it only on the first account registration. Do not share it or commit it.
+The first Admin account now requires `BOOTSTRAP_SECRET` in Vercel API project settings. Set this to a random value in Vercel before creating an account in an empty database. Enter it only on the first account registration. Do not share it or commit it.
 
 ## Security limits
 
