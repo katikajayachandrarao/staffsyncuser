@@ -31,6 +31,20 @@ const auth = (req,res,next) => { try { const token=(req.headers.authorization||'
 const allow = (...roles) => (req,res,next) => roles.includes(req.user.role) ? next() : res.status(403).json({message:'You do not have permission to perform this action'});
 const safeUser = u => ({id:u._id,name:u.name,email:u.email,role:u.role,department:u.department,jobTitle:u.jobTitle,active:u.active});
 app.get('/api/health',(req,res)=>res.json({status:'ok',app:'StaffSync API'}));
+let databaseConnection;
+app.use(async (req,res,next)=>{
+  try {
+    if (mongoose.connection.readyState !== 1) {
+      databaseConnection ||= mongoose.connect(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/staffsync');
+      await databaseConnection;
+    }
+    next();
+  } catch (err) {
+    databaseConnection = undefined;
+    console.error('MongoDB connection failed:', err.message);
+    res.status(503).json({message:'Database unavailable'});
+  }
+});
 app.post('/api/auth/register',async(req,res)=>{try{const {name,email,password,department,jobTitle,bootstrapSecret}=req.body;if(!name||!email||!password)return res.status(400).json({message:'Name, email and password are required'});if(password.length<8)return res.status(400).json({message:'Password must contain at least 8 characters'});if(await User.findOne({email}))return res.status(409).json({message:'Email is already registered'});const isFirst=await User.countDocuments()===0;const adminSetupCode=process.env.BOOTSTRAP_SECRET||process.env.BOOTSTRAP_ADMIN_SECRET;if(isFirst&&(!adminSetupCode||bootstrapSecret!==adminSetupCode))return res.status(403).json({message:'Admin setup code is required for the first account'});const user=await User.create({name,email,password:await bcrypt.hash(password,10),role:isFirst?'Admin':'Employee',department,jobTitle});const token=jwt.sign({id:user._id,role:user.role,name:user.name},process.env.JWT_SECRET,{expiresIn:'1d'});res.status(201).json({token,user:safeUser(user)});}catch(e){res.status(500).json({message:e.message});}});
 app.post('/api/auth/login',async(req,res)=>{try{const user=await User.findOne({email:req.body.email});if(!user||!(await bcrypt.compare(req.body.password||'',user.password)))return res.status(401).json({message:'Incorrect email or password'});const token=jwt.sign({id:user._id,role:user.role,name:user.name},process.env.JWT_SECRET,{expiresIn:'1d'});res.json({token,user:safeUser(user)});}catch(e){res.status(500).json({message:e.message});}});
 app.get('/api/auth/me',auth,async(req,res)=>{const u=await User.findById(req.user.id);if(!u)return res.status(404).json({message:'User not found'});res.json(safeUser(u));});
@@ -58,6 +72,4 @@ app.post('/api/performance',auth,allow('Admin','HR','Manager'),async(req,res)=>r
 app.get('/api/shifts',auth,async(req,res)=>{const filter=req.user.role==='Employee'?{employee:req.user.id}:{};res.json(await Shift.find(filter).populate('employee','name department'));});
 app.post('/api/shifts',auth,allow('Admin','HR','Manager'),async(req,res)=>res.status(201).json(await Shift.create(req.body)));
 app.use((err,req,res,next)=>{console.error(err);res.status(500).json({message:'Server error'});});
-const PORT=process.env.PORT||5000;
-mongoose.connect(process.env.MONGODB_URI||'mongodb://127.0.0.1:27017/staffsync').then(()=>{console.log('MongoDB connected');app.listen(PORT,()=>console.log(`StaffSync API running on http://localhost:${PORT}`));}).catch(err=>{console.error('MongoDB connection failed:',err.message);process.exit(1);});
-
+export default app;
