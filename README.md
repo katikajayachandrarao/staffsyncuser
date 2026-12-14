@@ -1,70 +1,30 @@
-# StaffSync – Human Resource Management System
+# StaffSync – HR management starter
 
-A full-stack HRMS starter project built with React + Vite, Tailwind CSS, Node.js, Express, MongoDB, Mongoose and JWT authentication.
+StaffSync is a React/Vite frontend with an Express API and MongoDB. The existing public demo uses Vercel for the frontend and Render for the API. Use synthetic data only: this MVP still needs a full security and privacy review before real employee records belong in it.
 
-## Features included
-- Register and log in with JWT authentication and bcrypt password hashing.
-- Four account roles: Admin, HR, Manager and Employee.
-- Dashboard summary, employee directory and employee CRUD (Admin/HR create/update; Admin delete).
-- Department creation and deletion.
-- Employee attendance check-in and check-out; attendance history.
-- Leave application and approval/rejection workflow.
-- Payroll record creation and salary calculation.
-- Performance reviews and work-shift assignment.
-- Company announcements.
-- Responsive layout for desktop and mobile.
+## Local setup
 
-This is a learning/MVP project. Before production use, add stronger validation, audit logs, pagination, password reset, rate limiting, tests, granular authorization, secure deployment settings and privacy controls. The first account registered is automatically Admin for initial setup; later self-registrations receive the Employee role. Disable/change this bootstrap behavior before public deployment.
+Requirements: Node.js 20 LTS and MongoDB Community or Atlas.
 
-## Requirements
-- Node.js 18.18+ (Node 20 LTS recommended)
-- MongoDB Community Server running locally, or a MongoDB Atlas connection string
-- VS Code
+1. In `backend`, run `npm ci` and copy `.env.example` to `.env`.
+2. Set `MONGODB_URI`, a long random `JWT_SECRET`, and a separate random `BOOTSTRAP_SECRET` in `backend/.env`.
+3. Start the API with `npm run dev` (port 5000).
+4. In `frontend`, run `npm ci`, copy `.env.example` to `.env`, and run `npm run dev` (port 5173).
+5. Register the first account with the Admin setup code. Later public signups receive the Employee role.
 
-## 1. Open in VS Code
-Extract the ZIP, open the `StaffSync` folder in VS Code, then open **Terminal → New Terminal**.
+Keep `.env` files and secrets out of GitHub. Frontend variables are public after build; never put database or token signing secrets in `frontend`.
 
-## 2. Configure the backend
-Open a terminal:
-```bash
-cd backend
-npm install
-```
-Copy `.env.example` to `.env` and update `MONGODB_URI` if needed. Set a long random `JWT_SECRET`.
+## Existing demo deployment
 
-Windows PowerShell:
-```powershell
-Copy-Item .env.example .env
-```
+- Frontend: `https://staffsync-flax.vercel.app`
+- API: `https://staffsync-scva.onrender.com`
+- API health check: `/api/health`
 
-Start the backend:
-```bash
-npm run dev
-```
-Expected message: `StaffSync API running on http://localhost:5000`.
+The frontend reads `VITE_API_URL` when set and otherwise uses the existing Render API URL. Deployments connected to the `main` branch update automatically when changes are pushed to GitHub. Keep Render `CLIENT_URL` set to the exact Vercel origin.
 
-## 3. Start the frontend
-Open a **second** VS Code terminal:
-```bash
-cd frontend
-npm install
-npm run dev
-```
-Open the URL Vite prints (normally http://localhost:5173).
+The first Admin account now requires `BOOTSTRAP_SECRET` in Render's environment settings. Set this to a random value in Render before creating an account in an empty database. Enter it only on the first account registration. Do not share it or commit it.
 
-## 4. Create the first Admin account
-Choose **Create an account**. The first registered account receives the Admin role automatically. Create additional accounts from the Admin/HR employee screen, or register another account as needed.
+## Security limits
 
-## API overview
-- `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`
-- `GET /api/dashboard`
-- `/api/employees`, `/api/departments`, `/api/attendance`, `/api/leaves`
-- `/api/payroll`, `/api/performance`, `/api/shifts`, `/api/announcements`
+This remains an MVP. The API now omits salary from employee profile responses, restricts employee directory and payroll endpoints by role, and limits employee dashboard leave details to their own requests. It still needs rate limiting, audit logging, account recovery, more granular authorization, stronger validation, and an independent security review. Do not use real employee, payroll, attendance, or performance data until that work is complete.
 
-Protected endpoints require `Authorization: Bearer <token>`.
-
-## Notes
-- The frontend expects the backend at `http://localhost:5000`.
-- MongoDB must be running before the backend starts.
-- Payroll and employee salary data are sensitive; use test data while learning.
-- External holiday, currency conversion and quote APIs are not wired into this starter yet; they can be added as a next enhancement.
