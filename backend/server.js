@@ -32,16 +32,23 @@ const allow = (...roles) => (req,res,next) => roles.includes(req.user.role) ? ne
 const safeUser = u => ({id:u._id,name:u.name,email:u.email,role:u.role,department:u.department,jobTitle:u.jobTitle,active:u.active});
 app.get('/api/health',(req,res)=>res.json({status:'ok',app:'StaffSync API'}));
 let databaseConnection;
+const databaseUri = process.env.MONGODB_URI || (process.env.NODE_ENV === 'production' ? '' : 'mongodb://127.0.0.1:27017/staffsync');
 app.use(async (req,res,next)=>{
   try {
+    if (!databaseUri) {
+      const err = new Error('MONGODB_URI is required in production');
+      err.code = 'MONGODB_URI_MISSING';
+      throw err;
+    }
     if (mongoose.connection.readyState !== 1) {
-      databaseConnection ||= mongoose.connect(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/staffsync');
+      databaseConnection ||= mongoose.connect(databaseUri, { dbName: 'staffsync', authSource: 'admin' });
       await databaseConnection;
     }
     next();
   } catch (err) {
     databaseConnection = undefined;
-    console.error('MongoDB connection failed:', err.message);
+    // Never log the connection URI or raw driver message; keep credentials out of logs.
+    console.error('MongoDB connection failed:', err.code || err.name || 'UNKNOWN_ERROR');
     res.status(503).json({message:'Database unavailable'});
   }
 });
