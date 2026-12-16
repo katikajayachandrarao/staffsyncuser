@@ -22,6 +22,11 @@ import {
   TrendingUp,
   MailCheck,
   ShieldCheck,
+  UserRound,
+  FileBarChart2,
+  Download,
+  Sparkles,
+  Calendar,
 } from 'lucide-react';
 
 const API = axios.create({
@@ -36,7 +41,7 @@ API.interceptors.request.use((config) => {
 
 const nav = [
   ['Overview', '/', LayoutDashboard],
-  ['Employees', '/employees', Users],
+  ['Directory', '/employees', Users],
   ['Departments', '/departments', Building2],
   ['Attendance', '/attendance', CalendarCheck],
   ['Leave Management', '/leaves', CalendarDays],
@@ -44,19 +49,33 @@ const nav = [
   ['Performance', '/performance', TrendingUp],
   ['Work Shifts', '/shifts', Clock3],
   ['Announcements', '/announcements', Megaphone],
+  ['Reports', '/reports', FileBarChart2],
+  ['My Profile', '/profile', UserRound],
 ];
 
-const money = (n) =>
-  new Intl.NumberFormat('en-IN', {
+const money = (n, currency = 'INR', rate = 1) =>
+  new Intl.NumberFormat(currency === 'INR' ? 'en-IN' : 'en-US', {
     style: 'currency',
-    currency: 'INR',
-    maximumFractionDigits: 0,
-  }).format(n || 0);
+    currency,
+    maximumFractionDigits: currency === 'INR' ? 0 : 2,
+  }).format((Number(n) || 0) * (Number(rate) || 1));
 
 const syncChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('staffsync_realtime') : null;
 
 function broadcastSync(moduleName = 'global') {
   syncChannel?.postMessage({ type: 'sync', module: moduleName, at: Date.now() });
+}
+
+function downloadCsv(filename, headers, rows) {
+  const escape = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const csv = [headers.map(escape).join(','), ...rows.map((r) => r.map(escape).join(','))].join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
 }
 
 function App() {
@@ -70,6 +89,8 @@ function App() {
   const [mobile, setMobile] = useState(false);
   const [syncVersion, setSyncVersion] = useState(1);
   const [syncState, setSyncState] = useState({ status: 'Live', lastModule: 'system' });
+  const [notifications, setNotifications] = useState([]);
+  const [notifOpen, setNotifOpen] = useState(false);
   const versionRef = useRef(1);
   const navigate = useNavigate();
 
@@ -85,6 +106,17 @@ function App() {
     setSyncState({ status: 'Live', lastModule: moduleName });
     broadcastSync(moduleName);
   }, []);
+
+  const loadNotifications = useCallback(() => {
+    if (!user) return;
+    API.get('/notifications')
+      .then((r) => setNotifications(Array.isArray(r.data) ? r.data : []))
+      .catch(() => {});
+  }, [user]);
+
+  useEffect(() => {
+    loadNotifications();
+  }, [loadNotifications, syncVersion]);
 
   useEffect(() => {
     if (!user) return undefined;
@@ -139,6 +171,15 @@ function App() {
     }
   };
 
+  const markAllRead = async () => {
+    try {
+      await API.patch('/notifications/read-all');
+      setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    } catch {
+      // ignore
+    }
+  };
+
   if (!user) {
     return (
       <Routes>
@@ -148,6 +189,8 @@ function App() {
       </Routes>
     );
   }
+
+  const unreadCount = notifications.filter((n) => !n.read).length;
 
   return (
     <div className="app-shell">
@@ -165,11 +208,7 @@ function App() {
         <div className="workspace-label">WORKSPACE</div>
         <nav>
           {nav
-            .filter(
-              ([label]) =>
-                !(user.role === 'Employee' && ['Employees', 'Payroll'].includes(label)) &&
-                !(['Employee', 'Manager'].includes(user.role) && label === 'Payroll')
-            )
+            .filter(([label]) => !(user.role === 'Employee' && label === 'Reports'))
             .map(([label, path, Icon]) => (
               <NavLink
                 end={path === '/'}
@@ -214,7 +253,7 @@ function App() {
             <Menu />
           </button>
           <div className="breadcrumb">
-            Workspace <span>/</span> <b>Human Resources</b>
+            Workspace <span>/</span> <b>{user.role} Portal</b>
           </div>
           <div className="top-actions">
             <span className="live-pill" title={`Realtime MongoDB Sync (v${syncVersion})`}>
@@ -229,16 +268,50 @@ function App() {
                 year: 'numeric',
               })}
             </span>
-            <button className="icon-btn" title="Notifications">
-              <Bell size={18} />
-              <i />
-            </button>
-            <div className="top-avatar">{user.name?.[0]?.toUpperCase()}</div>
+            <div className="notif-wrap">
+              <button
+                className="icon-btn"
+                title="Notifications"
+                onClick={() => setNotifOpen((o) => !o)}
+              >
+                <Bell size={18} />
+                {unreadCount > 0 && <span className="notif-badge">{unreadCount}</span>}
+              </button>
+              {notifOpen && (
+                <div className="notif-popover">
+                  <div className="notif-head">
+                    <span>Notifications</span>
+                    <button type="button" className="link-btn" onClick={markAllRead}>
+                      Mark all read
+                    </button>
+                  </div>
+                  <div className="notif-list">
+                    {notifications.length === 0 ? (
+                      <div className="empty">No notifications yet.</div>
+                    ) : (
+                      notifications.map((n) => (
+                        <div className={`notif-item ${n.read ? '' : 'unread'}`} key={n._id}>
+                          <b>{n.title}</b>
+                          <p>{n.message}</p>
+                          <small>{new Date(n.createdAt).toLocaleString()}</small>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+            <Link to="/profile" className="top-avatar" title="My Profile" style={{ textDecoration: 'none' }}>
+              {user.name?.[0]?.toUpperCase()}
+            </Link>
           </div>
         </header>
         <div className="page-wrap">
           <Routes>
-            <Route path="/" element={<Dashboard user={user} syncVersion={syncVersion} />} />
+            <Route
+              path="/"
+              element={<Dashboard user={user} syncVersion={syncVersion} onMutate={triggerLocalRefresh} />}
+            />
             <Route
               path="/employees"
               element={<ModulePage type="employees" user={user} syncVersion={syncVersion} onMutate={triggerLocalRefresh} />}
@@ -270,6 +343,29 @@ function App() {
             <Route
               path="/announcements"
               element={<ModulePage type="announcements" user={user} syncVersion={syncVersion} onMutate={triggerLocalRefresh} />}
+            />
+            <Route
+              path="/reports"
+              element={
+                user.role === 'Employee' ? (
+                  <Navigate to="/" />
+                ) : (
+                  <ReportsPage user={user} syncVersion={syncVersion} />
+                )
+              }
+            />
+            <Route
+              path="/profile"
+              element={
+                <ProfilePage
+                  user={user}
+                  onUpdate={(updated) => {
+                    localStorage.setItem('staffsync_user', JSON.stringify(updated));
+                    setUser(updated);
+                    triggerLocalRefresh('employees');
+                  }}
+                />
+              }
             />
             <Route path="*" element={<Navigate to="/" />} />
           </Routes>
@@ -539,7 +635,7 @@ function Auth({ register = false, onLogin }) {
                   type="password"
                   value={form.bootstrapSecret}
                   onChange={change}
-                  placeholder="Provided during first setup"
+                  placeholder="BOOTSTRAP_ADMIN_SECRET from Vercel"
                 />
               </>
             )}
@@ -595,9 +691,12 @@ function Auth({ register = false, onLogin }) {
   );
 }
 
-function Dashboard({ user, syncVersion }) {
+function Dashboard({ user, syncVersion, onMutate }) {
   const [data, setData] = useState(null);
+  const [holidays, setHolidays] = useState([]);
+  const [quote, setQuote] = useState(null);
   const [err, setErr] = useState('');
+  const [msg, setMsg] = useState('');
 
   useEffect(() => {
     API.get('/dashboard')
@@ -608,11 +707,34 @@ function Dashboard({ user, syncVersion }) {
       .catch((e) => setErr(e.response?.data?.message || 'Unable to load dashboard'));
   }, [syncVersion]);
 
+  useEffect(() => {
+    API.get('/external/holidays')
+      .then((r) => setHolidays(r.data?.holidays || []))
+      .catch(() => {});
+    API.get('/external/quote')
+      .then((r) => setQuote(r.data))
+      .catch(() => {});
+  }, []);
+
+  const quickAttendance = async (action) => {
+    setErr('');
+    setMsg('');
+    try {
+      await API.post(`/attendance/${action}`);
+      setMsg(action === 'check-in' ? 'Checked in for today.' : 'Checked out for today.');
+      onMutate?.('attendance');
+    } catch (e) {
+      setErr(e.response?.data?.message || 'Attendance action failed');
+    }
+  };
+
+  const isEmployee = user.role === 'Employee';
+
   return (
     <>
       <div className="page-heading">
         <div>
-          <span className="eyebrow">OVERVIEW</span>
+          <span className="eyebrow">{user.role.toUpperCase()} DASHBOARD</span>
           <h1>
             Good{' '}
             {new Date().getHours() < 12
@@ -633,14 +755,63 @@ function Dashboard({ user, syncVersion }) {
           })}
         </div>
       </div>
+
+      <div className="quick-actions">
+        <button className="outline-btn" onClick={() => quickAttendance('check-in')}>
+          <Clock3 size={15} /> Quick Check-In
+        </button>
+        <button className="primary-btn" onClick={() => quickAttendance('check-out')}>
+          <CheckCircle2 size={15} /> Quick Check-Out
+        </button>
+        <Link className="outline-btn" to="/leaves" style={{ textDecoration: 'none' }}>
+          <CalendarDays size={15} /> Apply Leave
+        </Link>
+        <Link className="outline-btn" to="/profile" style={{ textDecoration: 'none' }}>
+          <UserRound size={15} /> Update Profile
+        </Link>
+      </div>
+
+      {msg && <div className="info-box">{msg}</div>}
       {err && <div className="error-box">{err}</div>}
+
       <div className="stat-grid">
-        {[
-          [Users, 'Total employees', data?.employees ?? '—', 'Active profiles'],
-          [Building2, 'Departments', data?.departments ?? '—', 'Across the organization'],
-          [CalendarDays, 'Pending leave', data?.pendingLeaves ?? '—', 'Awaiting review'],
-          [CalendarCheck, 'Attendance today', data?.todayAttendance ?? '—', 'Check-ins recorded'],
-        ].map(([Icon, label, value, sub]) => (
+        {(isEmployee
+          ? [
+              [
+                CalendarCheck,
+                'Today status',
+                data?.myTodayAttendance?.checkIn ? 'Checked In' : 'Not Checked In',
+                data?.myTodayAttendance?.checkOut
+                  ? `Out at ${data.myTodayAttendance.checkOut}`
+                  : data?.myTodayAttendance?.checkIn
+                    ? `In at ${data.myTodayAttendance.checkIn}`
+                    : 'Mark daily attendance',
+              ],
+              [CalendarDays, 'My pending leaves', data?.myPendingLeaves ?? '—', 'Awaiting approval'],
+              [
+                Clock3,
+                'Assigned shift',
+                data?.myShifts?.[0]?.shiftName || 'Unassigned',
+                data?.myShifts?.[0]
+                  ? `${data.myShifts[0].startTime} – ${data.myShifts[0].endTime}`
+                  : 'Contact manager',
+              ],
+              [
+                Wallet,
+                'Latest net salary',
+                data?.latestPayroll ? money(data.latestPayroll.netSalary) : '—',
+                data?.latestPayroll
+                  ? `${data.latestPayroll.month} ${data.latestPayroll.year}`
+                  : 'No payslip yet',
+              ],
+            ]
+          : [
+              [Users, 'Total employees', data?.employees ?? '—', 'Active profiles'],
+              [Building2, 'Departments', data?.departments ?? '—', 'Across the organization'],
+              [CalendarDays, 'Pending leave', data?.pendingLeaves ?? '—', 'Awaiting review'],
+              [CalendarCheck, 'Attendance today', data?.todayAttendance ?? '—', 'Check-ins recorded'],
+            ]
+        ).map(([Icon, label, value, sub]) => (
           <div className="stat-card" key={label}>
             <div className="stat-top">
               <span>{label}</span>
@@ -653,6 +824,7 @@ function Dashboard({ user, syncVersion }) {
           </div>
         ))}
       </div>
+
       <div className="dashboard-grid">
         <section className="panel">
           <div className="panel-head">
@@ -685,6 +857,7 @@ function Dashboard({ user, syncVersion }) {
             </div>
           )}
         </section>
+
         <section className="panel">
           <div className="panel-head">
             <div>
@@ -717,6 +890,40 @@ function Dashboard({ user, syncVersion }) {
           )}
         </section>
       </div>
+
+      <div className="widget-grid">
+        <section className="panel">
+          <div className="panel-head">
+            <div>
+              <h3>Public holidays</h3>
+              <p>Upcoming national calendar dates</p>
+            </div>
+            <Calendar size={16} color="#5b5ed0" />
+          </div>
+          {holidays.length === 0 ? (
+            <div className="empty">Loading holidays...</div>
+          ) : (
+            holidays.slice(0, 5).map((h) => (
+              <div className="holiday-row" key={`${h.date}-${h.name}`}>
+                <span>{h.localName || h.name}</span>
+                <span className="holiday-date">{h.date}</span>
+              </div>
+            ))
+          )}
+        </section>
+
+        <section className="quote-card">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span className="eyebrow" style={{ color: '#a9adff' }}>
+              DAILY CORPORATE QUOTE
+            </span>
+            <Sparkles size={16} color="#a9adff" />
+          </div>
+          <blockquote>“{quote?.quote || 'Great teams thrive when clarity and execution stay in sync.'}”</blockquote>
+          <small>— {quote?.author || 'StaffSync Brief'}</small>
+        </section>
+      </div>
+
       <div className="welcome-strip">
         <div className="welcome-icon">
           <BriefcaseBusiness />
@@ -731,10 +938,232 @@ function Dashboard({ user, syncVersion }) {
   );
 }
 
+function ReportsPage({ syncVersion }) {
+  const [summary, setSummary] = useState(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    API.get('/reports/summary')
+      .then((r) => {
+        setError('');
+        setSummary(r.data);
+      })
+      .catch((e) => setError(e.response?.data?.message || 'Unable to load reports'));
+  }, [syncVersion]);
+
+  const exportSummary = () => {
+    if (!summary) return;
+    downloadCsv(
+      'staffsync-org-report.csv',
+      ['Metric', 'Value'],
+      [
+        ['Total Employees', summary.totals.employees],
+        ['Active Employees', summary.totals.activeEmployees],
+        ['Departments', summary.totals.departments],
+        ['Attendance Today', summary.totals.attendanceToday],
+        ['Total Leave Requests', summary.totals.totalLeaves],
+        ['Total Payroll (INR)', summary.totals.totalPayroll],
+        ['Paid Payroll (INR)', summary.totals.paidPayroll],
+        ['Average Performance Rating', summary.totals.avgRating],
+      ]
+    );
+  };
+
+  return (
+    <>
+      <div className="page-heading">
+        <div>
+          <span className="eyebrow">ANALYTICS & EXPORTS</span>
+          <h1>Organizational reports</h1>
+          <p>Live metrics across workforce, attendance, leaves, payroll, and performance.</p>
+        </div>
+        <button className="primary-btn" onClick={exportSummary} disabled={!summary}>
+          <Download size={16} /> Export CSV Report
+        </button>
+      </div>
+      {error && <div className="error-box">{error}</div>}
+      {summary && (
+        <>
+          <div className="report-grid">
+            <div className="stat-card">
+              <div className="stat-top">
+                <span>Workforce</span>
+              </div>
+              <strong>{summary.totals.activeEmployees}</strong>
+              <small>of {summary.totals.employees} total employees</small>
+            </div>
+            <div className="stat-card">
+              <div className="stat-top">
+                <span>Total payroll volume</span>
+              </div>
+              <strong>{money(summary.totals.totalPayroll)}</strong>
+              <small>Paid: {money(summary.totals.paidPayroll)}</small>
+            </div>
+            <div className="stat-card">
+              <div className="stat-top">
+                <span>Average rating</span>
+              </div>
+              <strong>{summary.totals.avgRating || '—'} / 5</strong>
+              <small>Across performance evaluations</small>
+            </div>
+          </div>
+
+          <div className="dashboard-grid">
+            <section className="panel">
+              <div className="panel-head">
+                <div>
+                  <h3>Headcount by role</h3>
+                  <p>Role distribution in organization</p>
+                </div>
+              </div>
+              {Object.entries(summary.byRole || {}).map(([role, count]) => (
+                <div className="holiday-row" key={role}>
+                  <span>{role}</span>
+                  <span className="holiday-date">{count}</span>
+                </div>
+              ))}
+            </section>
+            <section className="panel">
+              <div className="panel-head">
+                <div>
+                  <h3>Leave requests breakdown</h3>
+                  <p>Pending, approved, and rejected requests</p>
+                </div>
+              </div>
+              {Object.entries(summary.leaveStats || {}).length === 0 ? (
+                <div className="empty">No leave requests recorded.</div>
+              ) : (
+                Object.entries(summary.leaveStats || {}).map(([status, count]) => (
+                  <div className="holiday-row" key={status}>
+                    <Status value={status} />
+                    <strong>{count}</strong>
+                  </div>
+                ))
+              )}
+            </section>
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+function ProfilePage({ user, onUpdate }) {
+  const [form, setForm] = useState({
+    name: user.name || '',
+    phone: user.phone || '',
+    department: user.department || '',
+    jobTitle: user.jobTitle || '',
+    otpRequired: user.otpRequired !== false,
+  });
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+
+  useEffect(() => {
+    API.get('/profile')
+      .then((r) => {
+        setForm({
+          name: r.data.name || '',
+          phone: r.data.phone || '',
+          department: r.data.department || '',
+          jobTitle: r.data.jobTitle || '',
+          otpRequired: r.data.otpRequired !== false,
+        });
+      })
+      .catch(() => {});
+  }, []);
+
+  async function saveProfile(e) {
+    e.preventDefault();
+    setBusy(true);
+    setMsg('');
+    setErr('');
+    try {
+      const { data } = await API.patch('/profile', form);
+      onUpdate(data);
+      setMsg('Profile updated and synced to database.');
+    } catch (error) {
+      setErr(error.response?.data?.message || 'Unable to update profile');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <div className="page-heading">
+        <div>
+          <span className="eyebrow">ACCOUNT SETTINGS</span>
+          <h1>My profile</h1>
+          <p>Update your personal information and email OTP sign-in preference.</p>
+        </div>
+      </div>
+      <form className="profile-card" onSubmit={saveProfile}>
+        <div className="form-grid">
+          <div className="field">
+            <label>Full name</label>
+            <input
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              required
+            />
+          </div>
+          <div className="field">
+            <label>Work email (verified)</label>
+            <input value={user.email} disabled />
+          </div>
+          <div className="field">
+            <label>Phone</label>
+            <input
+              value={form.phone}
+              onChange={(e) => setForm({ ...form, phone: e.target.value })}
+              placeholder="+91 98765 43210"
+            />
+          </div>
+          <div className="field">
+            <label>Role</label>
+            <input value={user.role} disabled />
+          </div>
+          <div className="field">
+            <label>Department</label>
+            <input
+              value={form.department}
+              onChange={(e) => setForm({ ...form, department: e.target.value })}
+            />
+          </div>
+          <div className="field">
+            <label>Job title</label>
+            <input
+              value={form.jobTitle}
+              onChange={(e) => setForm({ ...form, jobTitle: e.target.value })}
+            />
+          </div>
+        </div>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 16, fontSize: 12 }}>
+          <input
+            type="checkbox"
+            checked={form.otpRequired}
+            onChange={(e) => setForm({ ...form, otpRequired: e.target.checked })}
+          />
+          Require 6-digit Email OTP verification on password sign-in
+        </label>
+        {msg && <div className="info-box">{msg}</div>}
+        {err && <div className="error-box">{err}</div>}
+        <div className="modal-footer">
+          <button className="primary-btn" disabled={busy}>
+            {busy ? 'Saving...' : 'Save profile'}
+          </button>
+        </div>
+      </form>
+    </>
+  );
+}
+
 const configs = {
   employees: {
-    title: 'Employees',
-    desc: 'Manage your people, profiles and employee information.',
+    title: 'Employee directory',
+    desc: 'Search and manage your people, profiles and employee information.',
     endpoint: '/employees',
     columns: ['name', 'email', 'role', 'department', 'jobTitle'],
     labels: ['Employee', 'Email address', 'Role', 'Department', 'Job title'],
@@ -766,7 +1195,7 @@ const configs = {
   },
   payroll: {
     title: 'Payroll',
-    desc: 'Manage employee salary records and payment status.',
+    desc: 'Manage employee salary records and currency conversions.',
     endpoint: '/payroll',
     columns: ['employee.name', 'month', 'year', 'netSalary', 'paid'],
     labels: ['Employee', 'Month', 'Year', 'Net salary', 'Payment'],
@@ -811,6 +1240,8 @@ function ModulePage({ type, user, syncVersion, onMutate }) {
   const [items, setItems] = useState([]);
   const [employees, setEmployees] = useState([]);
   const [query, setQuery] = useState('');
+  const [currency, setCurrency] = useState('INR');
+  const [rates, setRates] = useState({ INR: 1, USD: 0.0119, EUR: 0.011, GBP: 0.0094, AED: 0.0437 });
   const [modal, setModal] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -818,7 +1249,7 @@ function ModulePage({ type, user, syncVersion, onMutate }) {
 
   const canAdd =
     cfg.add &&
-    (['Admin', 'HR'].includes(user.role) ||
+    ((['Admin', 'HR'].includes(user.role) && type !== 'leaves') ||
       ['leaves'].includes(type) ||
       (['announcements', 'performance', 'shifts'].includes(type) && ['Manager'].includes(user.role)));
   const canReview = type === 'leaves' && ['Admin', 'HR', 'Manager'].includes(user.role);
@@ -841,6 +1272,13 @@ function ModulePage({ type, user, syncVersion, onMutate }) {
     if (['payroll', 'performance', 'shifts'].includes(type)) {
       API.get('/employees')
         .then((r) => setEmployees(r.data))
+        .catch(() => {});
+    }
+    if (type === 'payroll') {
+      API.get('/external/rates')
+        .then((r) => {
+          if (r.data?.rates) setRates(r.data.rates);
+        })
         .catch(() => {});
     }
   }, [type, syncVersion, load]);
@@ -917,6 +1355,19 @@ function ModulePage({ type, user, syncVersion, onMutate }) {
     }
   }
 
+  const exportModuleCsv = () => {
+    downloadCsv(
+      `staffsync-${type}.csv`,
+      cfg.labels,
+      items.map((item) =>
+        cfg.columns.map((c) => {
+          if (type === 'payroll' && c === 'paid') return item.paid ? 'Paid' : 'Unpaid';
+          return getVal(item, c) ?? '';
+        })
+      )
+    );
+  };
+
   const employeeOptions = employees.map((e) => ({
     value: e.id,
     label: `${e.name}${e.department ? ` (${e.department})` : ''}`,
@@ -957,12 +1408,31 @@ function ModulePage({ type, user, syncVersion, onMutate }) {
           <h1>{cfg.title}</h1>
           <p>{cfg.desc}</p>
         </div>
-        {canAdd && (
-          <button className="primary-btn" onClick={open}>
-            <Plus size={17} />
-            {cfg.add}
+        <div className="action-row">
+          {type === 'payroll' && (
+            <select
+              className="currency-select"
+              value={currency}
+              onChange={(e) => setCurrency(e.target.value)}
+              title="Currency conversion"
+            >
+              {Object.keys(rates).map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          )}
+          <button className="outline-btn" onClick={exportModuleCsv} disabled={items.length === 0}>
+            <Download size={15} /> Export CSV
           </button>
-        )}
+          {canAdd && (
+            <button className="primary-btn" onClick={open}>
+              <Plus size={17} />
+              {cfg.add}
+            </button>
+          )}
+        </div>
       </div>
       {error && <div className="error-box">{error}</div>}
       {type === 'attendance' && (
@@ -1015,7 +1485,7 @@ function ModulePage({ type, user, syncVersion, onMutate }) {
                           value={type === 'payroll' ? (item.paid ? 'Paid' : 'Unpaid') : item.status}
                         />
                       ) : c === 'netSalary' ? (
-                        money(item.netSalary)
+                        money(item.netSalary, currency, rates[currency])
                       ) : c === 'createdAt' ? (
                         new Date(item.createdAt).toLocaleDateString()
                       ) : (

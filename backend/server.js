@@ -167,6 +167,19 @@ const shiftSchema = new mongoose.Schema(
 );
 const Shift = mongoose.model('Shift', shiftSchema);
 
+const notificationSchema = new mongoose.Schema(
+  {
+    recipient: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    targetRoles: [{ type: String }],
+    title: { type: String, required: true },
+    message: { type: String, required: true },
+    type: { type: String, default: 'info' },
+    readBy: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
+  },
+  { timestamps: true }
+);
+const Notification = mongoose.model('Notification', notificationSchema);
+
 let databaseConnection;
 const databaseUri =
   process.env.MONGODB_URI ||
@@ -247,10 +260,20 @@ const safeUser = (u) => ({
   role: u.role,
   department: u.department,
   jobTitle: u.jobTitle,
+  phone: u.phone || '',
   active: u.active,
   emailVerified: Boolean(u.emailVerified),
   otpRequired: u.otpRequired !== false,
 });
+
+async function createNotification({ recipient = null, targetRoles = [], title, message, type = 'info' }) {
+  try {
+    await Notification.create({ recipient, targetRoles, title, message, type });
+    await bumpSync('notifications', 'create');
+  } catch (err) {
+    console.error('Notification creation failed:', err.message);
+  }
+}
 
 const normalizeEmail = (email) => String(email || '').trim().toLowerCase();
 
@@ -582,6 +605,35 @@ app.get('/api/auth/me', auth, async (req, res) => {
   res.json(safeUser(u));
 });
 
+app.get('/api/profile', auth, async (req, res) => {
+  const u = await User.findById(req.user.id);
+  if (!u) return res.status(404).json({ message: 'User not found' });
+  res.json(safeUser(u));
+});
+
+app.patch('/api/profile', auth, async (req, res) => {
+  try {
+    const allowedUpdates = {};
+    if (typeof req.body.name === 'string' && req.body.name.trim()) {
+      allowedUpdates.name = req.body.name.trim();
+    }
+    if (typeof req.body.phone === 'string') allowedUpdates.phone = req.body.phone.trim();
+    if (typeof req.body.department === 'string') allowedUpdates.department = req.body.department.trim();
+    if (typeof req.body.jobTitle === 'string') allowedUpdates.jobTitle = req.body.jobTitle.trim();
+    if (typeof req.body.otpRequired === 'boolean') allowedUpdates.otpRequired = req.body.otpRequired;
+
+    const u = await User.findByIdAndUpdate(req.user.id, allowedUpdates, {
+      new: true,
+      runValidators: true,
+    });
+    if (!u) return res.status(404).json({ message: 'User not found' });
+    await bumpSync('employees', 'profile');
+    res.json(safeUser(u));
+  } catch (e) {
+    res.status(400).json({ message: e.message });
+  }
+});
+
 app.get('/api/realtime/state', auth, async (req, res) => {
   let state = await SyncState.findOne({ key: 'global' });
   if (!state) {
@@ -632,19 +684,54 @@ app.get('/api/realtime/stream', auth, async (req, res) => {
 });
 
 app.get('/api/dashboard', auth, async (req, res) => {
+  const today = new Date().toISOString().slice(0, 10);
   const leaveFilter = req.user.role === 'Employee' ? { employee: req.user.id } : {};
-  const [employees, departments, pendingLeaves, todayAttendance, recentLeaves, announcements] = await Promise.all([
+  const [
+    employees,
+    departments,
+    pendingLeaves,
+    todayAttendance,
+    recentLeaves,
+    announcements,
+    myTodayAttendance,
+    myPendingLeaves,
+    myShifts,
+    latestPayroll,
+    unreadNotifications,
+  ] = await Promise.all([
     User.countDocuments({ active: true }),
     Department.countDocuments(),
-    Leave.countDocuments({ status: 'Pending' }),
-    Attendance.countDocuments({ date: new Date().toISOString().slice(0, 10) }),
+    Leave.countDocuments(req.user.role === 'Employee' ? { employee: req.user.id, status: 'Pending' } : { status: 'Pending' }),
+    Attendance.countDocuments({ date: today }),
     Leave.find(leaveFilter).populate('employee', 'name').sort({ createdAt: -1 }).limit(5),
     Announcement.find().sort({ createdAt: -1 }).limit(4),
+    Attendance.findOne({ employee: req.user.id, date: today }),
+    Leave.countDocuments({ employee: req.user.id, status: 'Pending' }),
+    Shift.find({ employee: req.user.id }).sort({ createdAt: -1 }).limit(2),
+    Payroll.findOne({ employee: req.user.id }).sort({ year: -1, createdAt: -1 }),
+    Notification.countDocuments({
+      $and: [
+        { $or: [{ recipient: req.user.id }, { targetRoles: req.user.role }, { recipient: null, targetRoles: { $size: 0 } }] },
+        { readBy: { $ne: req.user.id } },
+      ],
+    }),
   ]);
-  res.json({ employees, departments, pendingLeaves, todayAttendance, recentLeaves, announcements });
+  res.json({
+    employees,
+    departments,
+    pendingLeaves,
+    todayAttendance,
+    recentLeaves,
+    announcements,
+    myTodayAttendance,
+    myPendingLeaves,
+    myShifts,
+    latestPayroll,
+    unreadNotifications,
+  });
 });
 
-app.get('/api/employees', auth, allow('Admin', 'HR', 'Manager'), async (req, res) => {
+app.get('/api/employees', auth, async (req, res) => {
   const q = req.query.q;
   const filter = q
     ? {
@@ -763,6 +850,12 @@ app.post('/api/leaves', auth, async (req, res) => {
     return res.status(400).json({ message: 'Please complete all leave fields' });
   }
   const leave = await Leave.create({ employee: req.user.id, leaveType, fromDate, toDate, reason });
+  await createNotification({
+    targetRoles: ['Admin', 'HR', 'Manager'],
+    title: 'New leave request',
+    message: `${req.user.name} applied for ${leaveType} leave (${fromDate} to ${toDate}).`,
+    type: 'leave',
+  });
   await bumpSync('leaves', 'create');
   res.status(201).json(leave);
 });
@@ -777,12 +870,18 @@ app.patch('/api/leaves/:id/status', auth, allow('Admin', 'HR', 'Manager'), async
     { new: true }
   ).populate('employee', 'name');
   if (!leave) return res.status(404).json({ message: 'Leave request not found' });
+  await createNotification({
+    recipient: leave.employee?._id || leave.employee,
+    title: `Leave ${req.body.status.toLowerCase()}`,
+    message: `Your ${leave.leaveType} leave request was ${req.body.status.toLowerCase()} by ${req.user.name}.`,
+    type: 'leave',
+  });
   await bumpSync('leaves', 'status');
   res.json(leave);
 });
 
-app.get('/api/payroll', auth, allow('Admin', 'HR'), async (req, res) => {
-  const filter = req.user.role === 'Employee' ? { employee: req.user.id } : {};
+app.get('/api/payroll', auth, async (req, res) => {
+  const filter = ['Admin', 'HR'].includes(req.user.role) ? {} : { employee: req.user.id };
   res.json(await Payroll.find(filter).populate('employee', 'name department').sort({ year: -1, month: 1 }));
 });
 
@@ -799,6 +898,12 @@ app.post('/api/payroll', auth, allow('Admin', 'HR'), async (req, res) => {
       netSalary: basic + allowances - deductions,
       employee: req.body.employee,
     });
+    await createNotification({
+      recipient: req.body.employee,
+      title: 'Payroll record added',
+      message: `Salary statement for ${req.body.month} ${req.body.year} has been published.`,
+      type: 'payroll',
+    });
     await bumpSync('payroll', 'create');
     res.status(201).json(payroll);
   } catch (e) {
@@ -808,6 +913,14 @@ app.post('/api/payroll', auth, allow('Admin', 'HR'), async (req, res) => {
 
 app.patch('/api/payroll/:id/paid', auth, allow('Admin', 'HR'), async (req, res) => {
   const p = await Payroll.findByIdAndUpdate(req.params.id, { paid: true }, { new: true });
+  if (p) {
+    await createNotification({
+      recipient: p.employee,
+      title: 'Salary paid',
+      message: `Your salary for ${p.month} ${p.year} has been marked as paid.`,
+      type: 'payroll',
+    });
+  }
   await bumpSync('payroll', 'paid');
   res.json(p);
 });
@@ -816,6 +929,11 @@ app.get('/api/announcements', auth, async (req, res) => res.json(await Announcem
 
 app.post('/api/announcements', auth, allow('Admin', 'HR', 'Manager'), async (req, res) => {
   const announcement = await Announcement.create({ ...req.body, createdBy: req.user.name });
+  await createNotification({
+    title: req.body.title || 'Company announcement',
+    message: req.body.message || 'A new company update was posted.',
+    type: 'announcement',
+  });
   await bumpSync('announcements', 'create');
   res.status(201).json(announcement);
 });
@@ -827,6 +945,12 @@ app.get('/api/performance', auth, async (req, res) => {
 
 app.post('/api/performance', auth, allow('Admin', 'HR', 'Manager'), async (req, res) => {
   const perf = await Performance.create({ ...req.body, reviewer: req.user.name });
+  await createNotification({
+    recipient: req.body.employee,
+    title: 'New performance review',
+    message: `${req.user.name} submitted a review for ${req.body.period}.`,
+    type: 'performance',
+  });
   await bumpSync('performance', 'create');
   res.status(201).json(perf);
 });
@@ -838,8 +962,164 @@ app.get('/api/shifts', auth, async (req, res) => {
 
 app.post('/api/shifts', auth, allow('Admin', 'HR', 'Manager'), async (req, res) => {
   const shift = await Shift.create(req.body);
+  await createNotification({
+    recipient: req.body.employee,
+    title: 'Work shift assigned',
+    message: `Assigned ${req.body.shiftName} (${req.body.startTime}–${req.body.endTime}).`,
+    type: 'shift',
+  });
   await bumpSync('shifts', 'create');
   res.status(201).json(shift);
+});
+
+app.get('/api/notifications', auth, async (req, res) => {
+  const items = await Notification.find({
+    $or: [
+      { recipient: req.user.id },
+      { targetRoles: req.user.role },
+      { recipient: null, targetRoles: { $size: 0 } },
+    ],
+  })
+    .sort({ createdAt: -1 })
+    .limit(20);
+
+  const formatted = items.map((n) => ({
+    _id: n._id,
+    title: n.title,
+    message: n.message,
+    type: n.type,
+    createdAt: n.createdAt,
+    read: (n.readBy || []).some((id) => String(id) === String(req.user.id)),
+  }));
+  res.json(formatted);
+});
+
+app.patch('/api/notifications/read-all', auth, async (req, res) => {
+  await Notification.updateMany(
+    {
+      $or: [
+        { recipient: req.user.id },
+        { targetRoles: req.user.role },
+        { recipient: null, targetRoles: { $size: 0 } },
+      ],
+    },
+    { $addToSet: { readBy: req.user.id } }
+  );
+  res.json({ ok: true });
+});
+
+app.get('/api/reports/summary', auth, allow('Admin', 'HR', 'Manager'), async (req, res) => {
+  const today = new Date().toISOString().slice(0, 10);
+  const [users, departments, leaves, payrolls, attendanceToday, performances] = await Promise.all([
+    User.find().select('name department role active'),
+    Department.find(),
+    Leave.find(),
+    Payroll.find(),
+    Attendance.find({ date: today }),
+    Performance.find(),
+  ]);
+
+  const byRole = users.reduce((acc, u) => {
+    acc[u.role] = (acc[u.role] || 0) + 1;
+    return acc;
+  }, {});
+  const leaveStats = leaves.reduce((acc, l) => {
+    acc[l.status] = (acc[l.status] || 0) + 1;
+    return acc;
+  }, {});
+  const totalPayroll = payrolls.reduce((sum, p) => sum + (Number(p.netSalary) || 0), 0);
+  const paidPayroll = payrolls.filter((p) => p.paid).reduce((sum, p) => sum + (Number(p.netSalary) || 0), 0);
+  const avgRating = performances.length
+    ? Number((performances.reduce((s, p) => s + (Number(p.rating) || 0), 0) / performances.length).toFixed(2))
+    : 0;
+
+  res.json({
+    generatedAt: new Date().toISOString(),
+    totals: {
+      employees: users.length,
+      activeEmployees: users.filter((u) => u.active).length,
+      departments: departments.length,
+      attendanceToday: attendanceToday.length,
+      totalLeaves: leaves.length,
+      totalPayroll,
+      paidPayroll,
+      avgRating,
+    },
+    byRole,
+    leaveStats,
+  });
+});
+
+app.get('/api/external/holidays', auth, async (req, res) => {
+  const year = new Date().getFullYear();
+  const country = String(req.query.country || 'IN').toUpperCase();
+  const fallback = [
+    { date: `${year}-01-26`, localName: 'Republic Day', name: 'Republic Day' },
+    { date: `${year}-08-15`, localName: 'Independence Day', name: 'Independence Day' },
+    { date: `${year}-10-02`, localName: 'Gandhi Jayanti', name: 'Gandhi Jayanti' },
+    { date: `${year}-12-25`, localName: 'Christmas Day', name: 'Christmas Day' },
+  ];
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    const resp = await fetch(`https://date.nager.at/api/v3/PublicHolidays/${year}/${country}`, {
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!resp.ok) return res.json({ source: 'fallback', country, holidays: fallback });
+    const data = await resp.json();
+    if (!Array.isArray(data) || data.length === 0) {
+      return res.json({ source: 'fallback', country, holidays: fallback });
+    }
+    return res.json({ source: 'nager.at', country, holidays: data.slice(0, 8) });
+  } catch {
+    return res.json({ source: 'fallback', country, holidays: fallback });
+  }
+});
+
+app.get('/api/external/rates', auth, async (req, res) => {
+  const fallback = { INR: 1, USD: 0.0119, EUR: 0.011, GBP: 0.0094, AED: 0.0437 };
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    const resp = await fetch('https://open.er-api.com/v6/latest/INR', { signal: controller.signal });
+    clearTimeout(timer);
+    if (!resp.ok) return res.json({ source: 'fallback', base: 'INR', rates: fallback });
+    const data = await resp.json();
+    const r = data?.rates || {};
+    return res.json({
+      source: 'open.er-api.com',
+      base: 'INR',
+      rates: {
+        INR: 1,
+        USD: r.USD || fallback.USD,
+        EUR: r.EUR || fallback.EUR,
+        GBP: r.GBP || fallback.GBP,
+        AED: r.AED || fallback.AED,
+      },
+    });
+  } catch {
+    return res.json({ source: 'fallback', base: 'INR', rates: fallback });
+  }
+});
+
+app.get('/api/external/quote', auth, async (req, res) => {
+  const fallback = {
+    quote: 'Great teams succeed when clarity, trust, and execution stay in sync.',
+    author: 'StaffSync Daily Brief',
+  };
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    const resp = await fetch('https://dummyjson.com/quotes/random', { signal: controller.signal });
+    clearTimeout(timer);
+    if (!resp.ok) return res.json({ source: 'fallback', ...fallback });
+    const data = await resp.json();
+    if (!data?.quote) return res.json({ source: 'fallback', ...fallback });
+    return res.json({ source: 'dummyjson', quote: data.quote, author: data.author || 'Unknown' });
+  } catch {
+    return res.json({ source: 'fallback', ...fallback });
+  }
 });
 
 app.use((err, req, res, next) => {
