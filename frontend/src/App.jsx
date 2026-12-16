@@ -117,6 +117,23 @@ function App() {
   }, [loadNotifications, syncVersion]);
 
   useEffect(() => {
+    if (!user) return;
+    API.get('/auth/me')
+      .then((r) => {
+        if (!r.data) return;
+        if (r.data.token) {
+          localStorage.setItem('staffsync_token', r.data.token);
+        }
+        const { token: _t, ...profile } = r.data;
+        localStorage.setItem('staffsync_user', JSON.stringify(profile));
+        setUser((prev) =>
+          prev && (prev.role !== profile.role || prev.name !== profile.name) ? profile : prev
+        );
+      })
+      .catch(() => {});
+  }, [Boolean(user)]);
+
+  useEffect(() => {
     if (!user) return undefined;
     let cancelled = false;
 
@@ -518,6 +535,18 @@ function Dashboard({ user, syncVersion, onMutate }) {
     }
   };
 
+  const loadDemoData = async () => {
+    setErr('');
+    setMsg('');
+    try {
+      const { data } = await API.post('/demo/seed');
+      setMsg(data.message || 'Demo data loaded.');
+      onMutate?.('dashboard');
+    } catch (e) {
+      setErr(e.response?.data?.message || 'Unable to load demo data');
+    }
+  };
+
   const isEmployee = user.role === 'Employee';
 
   return (
@@ -559,6 +588,11 @@ function Dashboard({ user, syncVersion, onMutate }) {
         <Link className="outline-btn" to="/profile" style={{ textDecoration: 'none' }}>
           <UserRound size={15} /> Update Profile
         </Link>
+        {user.role === 'Admin' && (
+          <button className="outline-btn" onClick={loadDemoData}>
+            <Sparkles size={15} /> Load Demo Data
+          </button>
+        )}
       </div>
 
       {msg && <div className="info-box">{msg}</div>}

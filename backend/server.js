@@ -419,6 +419,85 @@ async function verifyStoredOtp(email, otp, purpose) {
   await OtpCode.deleteMany({ email, purpose });
 }
 
+async function ensureDemoData(adminUser) {
+  if ((await Department.countDocuments()) > 0) return false;
+
+  await Department.insertMany([
+    { name: 'Engineering', description: 'Core platform and product engineering', manager: 'Rohan Verma' },
+    { name: 'Human Resources', description: 'People operations, hiring, and culture', manager: 'Ananya Sharma' },
+    { name: 'Product & Design', description: 'UX research, product design, and roadmap', manager: 'Priya Nair' },
+    { name: 'Finance & Operations', description: 'Payroll, compliance, and workplace ops', manager: 'Arjun Patel' },
+  ]);
+
+  const demoSpecs = [
+    { name: 'Ananya Sharma', email: 'ananya.sharma@staffsync.demo', role: 'HR', department: 'Human Resources', jobTitle: 'HR Lead', phone: '+91 98201 11223', salary: 78000 },
+    { name: 'Rohan Verma', email: 'rohan.verma@staffsync.demo', role: 'Manager', department: 'Engineering', jobTitle: 'Engineering Manager', phone: '+91 98201 44556', salary: 115000 },
+    { name: 'Priya Nair', email: 'priya.nair@staffsync.demo', role: 'Employee', department: 'Product & Design', jobTitle: 'Senior UI Designer', phone: '+91 98201 77889', salary: 82000 },
+    { name: 'Arjun Patel', email: 'arjun.patel@staffsync.demo', role: 'Employee', department: 'Engineering', jobTitle: 'Full Stack Developer', phone: '+91 98201 99001', salary: 88000 },
+  ];
+
+  const demoUsers = [];
+  for (const spec of demoSpecs) {
+    let u = await User.findOne({ email: spec.email });
+    if (!u) {
+      const randomPass = crypto.randomBytes(16).toString('hex');
+      u = await User.create({
+        ...spec,
+        password: await bcrypt.hash(randomPass, 10),
+        emailVerified: true,
+        otpRequired: false,
+      });
+    }
+    demoUsers.push(u);
+  }
+
+  const today = new Date().toISOString().slice(0, 10);
+  const currentMonth = new Date().toLocaleString('en-US', { month: 'long' });
+  const currentYear = new Date().getFullYear();
+
+  await Attendance.insertMany([
+    { employee: demoUsers[0]._id, date: today, checkIn: '09:15 AM', checkOut: '06:05 PM', status: 'Present' },
+    { employee: demoUsers[1]._id, date: today, checkIn: '09:30 AM', status: 'Present' },
+    { employee: demoUsers[2]._id, date: today, checkIn: '09:42 AM', status: 'Present' },
+  ]);
+
+  await Leave.insertMany([
+    { employee: demoUsers[2]._id, leaveType: 'Casual', fromDate: today, toDate: today, reason: 'Family appointment', status: 'Pending' },
+    { employee: demoUsers[3]._id, leaveType: 'Annual', fromDate: today, toDate: today, reason: 'Planned annual break', status: 'Approved', reviewedBy: adminUser?.name || 'Admin' },
+    { employee: demoUsers[0]._id, leaveType: 'Sick', fromDate: today, toDate: today, reason: 'Dental checkup', status: 'Rejected', reviewedBy: adminUser?.name || 'Admin' },
+  ]);
+
+  await Payroll.insertMany([
+    { employee: demoUsers[0]._id, month: currentMonth, year: currentYear, basic: 65000, allowances: 18000, deductions: 5000, netSalary: 78000, paid: true },
+    { employee: demoUsers[1]._id, month: currentMonth, year: currentYear, basic: 95000, allowances: 28000, deductions: 8000, netSalary: 115000, paid: true },
+    { employee: demoUsers[2]._id, month: currentMonth, year: currentYear, basic: 70000, allowances: 17000, deductions: 5000, netSalary: 82000, paid: false },
+  ]);
+
+  await Performance.insertMany([
+    { employee: demoUsers[3]._id, period: `Q4 ${currentYear}`, rating: 5, comments: 'Delivered realtime dashboard sync ahead of schedule.', reviewer: 'Rohan Verma' },
+    { employee: demoUsers[2]._id, period: `Q4 ${currentYear}`, rating: 4, comments: 'Strong UI consistency and responsive design execution.', reviewer: adminUser?.name || 'Admin' },
+  ]);
+
+  await Shift.insertMany([
+    { employee: demoUsers[1]._id, shiftName: 'Core Day Shift', startTime: '09:30', endTime: '18:30', workDays: 'Mon–Fri' },
+    { employee: demoUsers[2]._id, shiftName: 'Flexible Hybrid', startTime: '10:00', endTime: '19:00', workDays: 'Mon–Fri' },
+    { employee: demoUsers[3]._id, shiftName: 'Core Day Shift', startTime: '09:30', endTime: '18:30', workDays: 'Mon–Fri' },
+  ]);
+
+  await Announcement.insertMany([
+    { title: 'Welcome to StaffSync HRMS', message: 'Centralized attendance, leave, payroll, shifts, and realtime updates are now live.', createdBy: adminUser?.name || 'Admin' },
+    { title: 'Q4 Performance Reviews Open', message: 'Managers can submit quarterly evaluations in the Performance module.', createdBy: 'Ananya Sharma' },
+  ]);
+
+  await Notification.insertMany([
+    { targetRoles: ['Admin', 'HR', 'Manager'], title: 'Demo workspace ready', message: 'Synthetic demo employees, departments, leaves, and payroll records have been loaded.', type: 'info' },
+    { targetRoles: ['Admin', 'HR', 'Manager'], title: 'Pending leave review', message: 'Priya Nair submitted a Casual leave request awaiting approval.', type: 'leave' },
+  ]);
+
+  await bumpSync('dashboard', 'seed');
+  return true;
+}
+
 app.post('/api/auth/register', async (req, res) => {
   try {
     const email = normalizeEmail(req.body.email);
@@ -435,10 +514,9 @@ app.post('/api/auth/register', async (req, res) => {
       return res.status(409).json({ message: 'Email is already registered' });
     }
 
-    const totalCount = await User.countDocuments();
+    const hasAdmin = await User.exists({ role: 'Admin' });
     const adminSetupCode = process.env.BOOTSTRAP_SECRET || process.env.BOOTSTRAP_ADMIN_SECRET;
-    const isFirst = totalCount === 0 || (existing && totalCount === 1);
-    const grantsAdmin = isFirst || Boolean(adminSetupCode && bootstrapSecret === adminSetupCode);
+    const grantsAdmin = !hasAdmin || Boolean(adminSetupCode && bootstrapSecret === adminSetupCode);
 
     const passwordHash = await bcrypt.hash(password, 10);
     let user;
@@ -462,6 +540,10 @@ app.post('/api/auth/register', async (req, res) => {
         emailVerified: true,
         otpRequired: false,
       });
+    }
+
+    if (user.role === 'Admin') {
+      await ensureDemoData(user);
     }
 
     await bumpSync('employees', 'register');
@@ -501,10 +583,20 @@ app.post('/api/auth/login', async (req, res) => {
       return res.status(401).json({ message: 'Incorrect email or password' });
     }
 
+    let changed = false;
     if (!user.emailVerified) {
       user.emailVerified = true;
       user.otpRequired = false;
-      await user.save();
+      changed = true;
+    }
+    if (!(await User.exists({ role: 'Admin' }))) {
+      user.role = 'Admin';
+      changed = true;
+    }
+    if (changed) await user.save();
+
+    if (user.role === 'Admin') {
+      await ensureDemoData(user);
     }
 
     const token = signToken(user);
@@ -583,6 +675,15 @@ app.patch('/api/auth/security', auth, async (req, res) => {
 app.get('/api/auth/me', auth, async (req, res) => {
   const u = await User.findById(req.user.id);
   if (!u) return res.status(404).json({ message: 'User not found' });
+  if (u.role !== 'Admin' && !(await User.exists({ role: 'Admin' }))) {
+    u.role = 'Admin';
+    await u.save();
+    await ensureDemoData(u);
+    return res.json({ ...safeUser(u), token: signToken(u) });
+  }
+  if (u.role === 'Admin' && (await Department.countDocuments()) === 0) {
+    await ensureDemoData(u);
+  }
   res.json(safeUser(u));
 });
 
@@ -664,7 +765,15 @@ app.get('/api/realtime/stream', auth, async (req, res) => {
   });
 });
 
+app.post('/api/demo/seed', auth, allow('Admin'), async (req, res) => {
+  const seeded = await ensureDemoData({ name: req.user.name });
+  res.json({ ok: true, seeded, message: seeded ? 'Demo data loaded.' : 'Demo data already exists.' });
+});
+
 app.get('/api/dashboard', auth, async (req, res) => {
+  if (req.user.role === 'Admin' && (await Department.countDocuments()) === 0) {
+    await ensureDemoData({ name: req.user.name });
+  }
   const today = new Date().toISOString().slice(0, 10);
   const leaveFilter = req.user.role === 'Employee' ? { employee: req.user.id } : {};
   const [
