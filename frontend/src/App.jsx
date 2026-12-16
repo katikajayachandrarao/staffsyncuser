@@ -20,8 +20,6 @@ import {
   CheckCircle2,
   BriefcaseBusiness,
   TrendingUp,
-  MailCheck,
-  ShieldCheck,
   UserRound,
   FileBarChart2,
   Download,
@@ -160,17 +158,6 @@ function App() {
     };
   }, [user, navigate]);
 
-  const toggleOtpSetting = async () => {
-    try {
-      const nextValue = user.otpRequired === false;
-      const { data } = await API.patch('/auth/security', { otpRequired: nextValue });
-      localStorage.setItem('staffsync_user', JSON.stringify(data));
-      setUser(data);
-    } catch {
-      // keep existing state on transient error
-    }
-  };
-
   const markAllRead = async () => {
     try {
       await API.patch('/notifications/read-all');
@@ -230,17 +217,6 @@ function App() {
               <small>{user.role}</small>
             </div>
           </div>
-          <button
-            type="button"
-            className="security-btn"
-            onClick={toggleOtpSetting}
-            title="Toggle Email OTP check on password sign-in"
-          >
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <ShieldCheck size={14} /> Email OTP Sign-In
-            </span>
-            <span>{user.otpRequired === false ? 'OFF' : 'ON'}</span>
-          </button>
           <button className="logout" onClick={logout}>
             <LogOut size={17} /> Sign out
           </button>
@@ -376,131 +352,39 @@ function App() {
 }
 
 function Auth({ register = false, onLogin }) {
-  const [mode, setMode] = useState('password');
-  const [step, setStep] = useState('credentials');
-  const [otpPurpose, setOtpPurpose] = useState('login_otp');
-  const [otpEmail, setOtpEmail] = useState('');
-  const [otp, setOtp] = useState('');
-  const [cooldown, setCooldown] = useState(0);
   const [form, setForm] = useState({
     name: '',
     email: '',
     password: '',
-    role: 'Employee',
-    bootstrapSecret: '',
   });
   const [error, setError] = useState('');
-  const [info, setInfo] = useState('');
   const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
 
   useEffect(() => {
-    setStep('credentials');
-    setOtp('');
     setError('');
-    setInfo('');
   }, [register]);
-
-  useEffect(() => {
-    if (cooldown <= 0) return undefined;
-    const t = setTimeout(() => setCooldown((c) => c - 1), 1000);
-    return () => clearTimeout(t);
-  }, [cooldown]);
 
   const change = (e) => setForm({ ...form, [e.target.name]: e.target.value });
 
-  const completeLogin = (data) => {
-    localStorage.setItem('staffsync_token', data.token);
-    localStorage.setItem('staffsync_user', JSON.stringify(data.user));
-    onLogin(data.user);
-    navigate('/');
-  };
-
-  async function submitCredentials(e) {
+  async function submit(e) {
     e.preventDefault();
     setError('');
-    setInfo('');
     setBusy(true);
     try {
-      if (register) {
-        const { data } = await API.post('/auth/register', form);
-        if (data.requiresVerification) {
-          setOtpEmail(data.email || form.email);
-          setOtpPurpose('verify_email');
-          setStep('otp');
-          setCooldown(30);
-          setInfo(data.message || 'Verification OTP sent to your email.');
-        } else if (data.token) {
-          completeLogin(data);
-        }
-      } else if (mode === 'email_otp') {
-        const { data } = await API.post('/auth/request-otp', {
-          email: form.email,
-          purpose: 'login_otp',
-        });
-        setOtpEmail(data.email || form.email);
-        setOtpPurpose(data.purpose || 'login_otp');
-        setStep('otp');
-        setCooldown(30);
-        setInfo(data.message || '6-digit OTP sent to your email.');
-      } else {
-        const { data } = await API.post('/auth/login', {
-          email: form.email,
-          password: form.password,
-        });
-        if (data.requiresVerification || data.requiresOtp) {
-          setOtpEmail(data.email || form.email);
-          setOtpPurpose(data.purpose || (data.requiresVerification ? 'verify_email' : 'login_otp'));
-          setStep('otp');
-          setCooldown(30);
-          setInfo(data.message || '6-digit OTP sent to your email.');
-        } else if (data.token) {
-          completeLogin(data);
-        }
-      }
+      const endpoint = register ? '/auth/register' : '/auth/login';
+      const payload = register
+        ? { name: form.name, email: form.email, password: form.password }
+        : { email: form.email, password: form.password };
+      const { data } = await API.post(endpoint, payload);
+      localStorage.setItem('staffsync_token', data.token);
+      localStorage.setItem('staffsync_user', JSON.stringify(data.user));
+      onLogin(data.user);
+      navigate('/');
     } catch (err) {
       setError(
         err.response?.data?.message || 'Could not connect to StaffSync API. Please try again.'
       );
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function submitOtp(e) {
-    e.preventDefault();
-    setError('');
-    setInfo('');
-    setBusy(true);
-    try {
-      const endpoint = otpPurpose === 'verify_email' ? '/auth/verify-email' : '/auth/verify-otp';
-      const { data } = await API.post(endpoint, {
-        email: otpEmail,
-        otp: otp.trim(),
-        purpose: otpPurpose,
-      });
-      completeLogin(data);
-    } catch (err) {
-      setError(err.response?.data?.message || 'OTP verification failed. Please check the code.');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function resendOtp() {
-    if (cooldown > 0) return;
-    setError('');
-    setInfo('');
-    setBusy(true);
-    try {
-      const { data } = await API.post('/auth/request-otp', {
-        email: otpEmail,
-        purpose: otpPurpose,
-      });
-      setCooldown(30);
-      setInfo(data.message || 'A fresh 6-digit OTP has been sent to your email.');
-    } catch (err) {
-      setError(err.response?.data?.message || 'Unable to resend OTP right now.');
     } finally {
       setBusy(false);
     }
@@ -520,7 +404,7 @@ function Auth({ register = false, onLogin }) {
             <br />
             start with <em>great people.</em>
           </h1>
-          <p>One connected workspace with email OTP security and realtime database sync.</p>
+          <p>One connected workspace with realtime MongoDB sync for your entire employee lifecycle.</p>
           <div className="art-stat">
             <div className="stat-avatars">
               <i>J</i>
@@ -537,155 +421,61 @@ function Auth({ register = false, onLogin }) {
       </div>
 
       <div className="auth-panel">
-        {step === 'otp' ? (
-          <form className="auth-form" onSubmit={submitOtp}>
-            <span className="eyebrow">EMAIL VERIFICATION</span>
-            <h2>Enter 6-digit OTP</h2>
-            <p className="muted">Verify your email to finish signing in to StaffSync.</p>
-            <div className="otp-banner">
-              <MailCheck size={18} style={{ flexShrink: 0 }} />
-              <span>
-                We sent a 6-digit code to <b>{otpEmail}</b>
-              </span>
-            </div>
-            <label>Verification code</label>
-            <input
-              className="otp-input"
-              inputMode="numeric"
-              maxLength={6}
-              value={otp}
-              onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
-              placeholder="000000"
-              autoFocus
-              required
-            />
-            {info && <div className="info-box">{info}</div>}
-            {error && <div className="error-box">{error}</div>}
-            <button className="primary-btn full" disabled={busy || otp.length !== 6}>
-              {busy ? 'Verifying...' : 'Verify & Continue'} <ArrowUpRight size={17} />
-            </button>
-            <div className="otp-actions">
-              <button
-                type="button"
-                className="link-btn"
-                onClick={resendOtp}
-                disabled={busy || cooldown > 0}
-              >
-                {cooldown > 0 ? `Resend OTP in ${cooldown}s` : 'Resend OTP'}
-              </button>
-              <button
-                type="button"
-                className="link-btn"
-                onClick={() => {
-                  setStep('credentials');
-                  setOtp('');
-                  setError('');
-                }}
-              >
-                Change email
-              </button>
-            </div>
-          </form>
-        ) : (
-          <form className="auth-form" onSubmit={submitCredentials}>
-            <span className="eyebrow">WELCOME {register ? 'ABOARD' : 'BACK'}</span>
-            <h2>{register ? 'Create your account' : 'Sign in to StaffSync'}</h2>
-            <p className="muted">
-              {register
-                ? 'Create your profile and verify your email via OTP.'
-                : 'Sign in with email OTP verification to access your workspace.'}
-            </p>
-            {!register && (
-              <div className="mode-tabs">
-                <button
-                  type="button"
-                  className={`mode-tab ${mode === 'password' ? 'active' : ''}`}
-                  onClick={() => {
-                    setMode('password');
-                    setError('');
-                  }}
-                >
-                  Password + OTP
-                </button>
-                <button
-                  type="button"
-                  className={`mode-tab ${mode === 'email_otp' ? 'active' : ''}`}
-                  onClick={() => {
-                    setMode('email_otp');
-                    setError('');
-                  }}
-                >
-                  Email OTP Only
-                </button>
-              </div>
-            )}
-            {register && (
-              <>
-                <label>Full name</label>
-                <input
-                  name="name"
-                  value={form.name}
-                  onChange={change}
-                  placeholder="Your full name"
-                  required
-                />
-                <label>Admin setup code (first account only)</label>
-                <input
-                  name="bootstrapSecret"
-                  type="password"
-                  value={form.bootstrapSecret}
-                  onChange={change}
-                  placeholder="BOOTSTRAP_ADMIN_SECRET from Vercel"
-                />
-              </>
-            )}
-            <label>Work email</label>
-            <input
-              type="email"
-              name="email"
-              value={form.email}
-              onChange={change}
-              placeholder="you@company.com"
-              required
-            />
-            {(register || mode === 'password') && (
-              <>
-                <label>Password</label>
-                <input
-                  type="password"
-                  name="password"
-                  value={form.password}
-                  onChange={change}
-                  placeholder="At least 8 characters"
-                  minLength="8"
-                  required
-                />
-              </>
-            )}
-            {info && <div className="info-box">{info}</div>}
-            {error && <div className="error-box">{error}</div>}
-            <button className="primary-btn full" disabled={busy}>
-              {busy
-                ? 'Please wait...'
-                : register
-                  ? 'Create account & send OTP'
-                  : mode === 'email_otp'
-                    ? 'Send Sign-in OTP'
-                    : 'Continue with Email OTP'}{' '}
-              <ArrowUpRight size={17} />
-            </button>
-            <p className="auth-switch">
-              {register ? 'Already have an account?' : 'New to StaffSync?'}{' '}
-              <Link to={register ? '/login' : '/register'}>
-                {register ? 'Sign in' : 'Create an account'}
-              </Link>
-            </p>
-            <div className="demo-note">
-              Email OTP verification protects every account. The first account requires the Admin
-              setup code; later self-registrations receive Employee access.
-            </div>
-          </form>
-        )}
+        <form className="auth-form" onSubmit={submit}>
+          <span className="eyebrow">WELCOME {register ? 'ABOARD' : 'BACK'}</span>
+          <h2>{register ? 'Create your account' : 'Sign in to StaffSync'}</h2>
+          <p className="muted">
+            {register
+              ? 'Set up your profile to get started.'
+              : 'Enter your details to access your workspace.'}
+          </p>
+          {register && (
+            <>
+              <label>Full name</label>
+              <input
+                name="name"
+                value={form.name}
+                onChange={change}
+                placeholder="Your full name"
+                required
+              />
+            </>
+          )}
+          <label>Work email</label>
+          <input
+            type="email"
+            name="email"
+            value={form.email}
+            onChange={change}
+            placeholder="you@company.com"
+            required
+          />
+          <label>Password</label>
+          <input
+            type="password"
+            name="password"
+            value={form.password}
+            onChange={change}
+            placeholder="At least 8 characters"
+            minLength="8"
+            required
+          />
+          {error && <div className="error-box">{error}</div>}
+          <button className="primary-btn full" disabled={busy}>
+            {busy ? 'Please wait...' : register ? 'Create account' : 'Sign in'}{' '}
+            <ArrowUpRight size={17} />
+          </button>
+          <p className="auth-switch">
+            {register ? 'Already have an account?' : 'New to StaffSync?'}{' '}
+            <Link to={register ? '/login' : '/register'}>
+              {register ? 'Sign in' : 'Create an account'}
+            </Link>
+          </p>
+          <div className="demo-note">
+            The first account receives Admin access automatically. Later self-registrations
+            receive Employee access.
+          </div>
+        </form>
       </div>
     </div>
   );
@@ -1096,7 +886,7 @@ function ProfilePage({ user, onUpdate }) {
         <div>
           <span className="eyebrow">ACCOUNT SETTINGS</span>
           <h1>My profile</h1>
-          <p>Update your personal information and email OTP sign-in preference.</p>
+          <p>Update your personal information.</p>
         </div>
       </div>
       <form className="profile-card" onSubmit={saveProfile}>
@@ -1110,7 +900,7 @@ function ProfilePage({ user, onUpdate }) {
             />
           </div>
           <div className="field">
-            <label>Work email (verified)</label>
+            <label>Work email</label>
             <input value={user.email} disabled />
           </div>
           <div className="field">
@@ -1140,14 +930,6 @@ function ProfilePage({ user, onUpdate }) {
             />
           </div>
         </div>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 16, fontSize: 12 }}>
-          <input
-            type="checkbox"
-            checked={form.otpRequired}
-            onChange={(e) => setForm({ ...form, otpRequired: e.target.checked })}
-          />
-          Require 6-digit Email OTP verification on password sign-in
-        </label>
         {msg && <div className="info-box">{msg}</div>}
         {err && <div className="error-box">{err}</div>}
         <div className="modal-footer">

@@ -54,8 +54,8 @@ const userSchema = new mongoose.Schema(
     phone: { type: String, default: '' },
     salary: { type: Number, default: 0 },
     active: { type: Boolean, default: true },
-    emailVerified: { type: Boolean, default: false },
-    otpRequired: { type: Boolean, default: true },
+    emailVerified: { type: Boolean, default: true },
+    otpRequired: { type: Boolean, default: false },
   },
   { timestamps: true }
 );
@@ -435,13 +435,10 @@ app.post('/api/auth/register', async (req, res) => {
       return res.status(409).json({ message: 'Email is already registered' });
     }
 
-    const verifiedCount = await User.countDocuments({ emailVerified: true });
     const totalCount = await User.countDocuments();
-    const isFirst = verifiedCount === 0 && (totalCount === 0 || (existing && totalCount === 1));
     const adminSetupCode = process.env.BOOTSTRAP_SECRET || process.env.BOOTSTRAP_ADMIN_SECRET;
-    if (isFirst && (!adminSetupCode || bootstrapSecret !== adminSetupCode)) {
-      return res.status(403).json({ message: 'Admin setup code is required for the first account' });
-    }
+    const isFirst = totalCount === 0 || (existing && totalCount === 1);
+    const grantsAdmin = isFirst || Boolean(adminSetupCode && bootstrapSecret === adminSetupCode);
 
     const passwordHash = await bcrypt.hash(password, 10);
     let user;
@@ -450,28 +447,26 @@ app.post('/api/auth/register', async (req, res) => {
       existing.password = passwordHash;
       existing.department = department || '';
       existing.jobTitle = jobTitle || '';
-      existing.role = isFirst ? 'Admin' : existing.role;
+      existing.role = grantsAdmin ? 'Admin' : existing.role;
+      existing.emailVerified = true;
+      existing.otpRequired = false;
       user = await existing.save();
     } else {
       user = await User.create({
         name,
         email,
         password: passwordHash,
-        role: isFirst ? 'Admin' : 'Employee',
+        role: grantsAdmin ? 'Admin' : 'Employee',
         department,
         jobTitle,
-        emailVerified: false,
-        otpRequired: true,
+        emailVerified: true,
+        otpRequired: false,
       });
     }
 
-    await issueOtp(email, user.name, 'verify_email');
-    res.status(201).json({
-      requiresVerification: true,
-      email,
-      purpose: 'verify_email',
-      message: 'Verification OTP sent to your email. Enter the 6-digit code to continue.',
-    });
+    await bumpSync('employees', 'register');
+    const token = signToken(user);
+    res.status(201).json({ token, user: safeUser(user) });
   } catch (e) {
     res.status(e.status || 500).json({ message: e.message });
   }
@@ -507,23 +502,9 @@ app.post('/api/auth/login', async (req, res) => {
     }
 
     if (!user.emailVerified) {
-      await issueOtp(email, user.name, 'verify_email');
-      return res.json({
-        requiresVerification: true,
-        email,
-        purpose: 'verify_email',
-        message: 'Email not verified yet. A 6-digit verification OTP has been sent to your email.',
-      });
-    }
-
-    if (user.otpRequired !== false) {
-      await issueOtp(email, user.name, 'login_otp');
-      return res.json({
-        requiresOtp: true,
-        email,
-        purpose: 'login_otp',
-        message: 'Sign-in OTP sent to your email. Enter the 6-digit code to sign in.',
-      });
+      user.emailVerified = true;
+      user.otpRequired = false;
+      await user.save();
     }
 
     const token = signToken(user);
