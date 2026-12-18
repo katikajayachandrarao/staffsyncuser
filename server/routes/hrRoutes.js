@@ -1,0 +1,11 @@
+import express from 'express';
+import {protect} from '../middleware/authMiddleware.js';
+import {authorize} from '../middleware/roleMiddleware.js';
+import {listRecords,createRecord,updateRecord,deleteRecord} from '../controllers/hrController.js';
+const router=express.Router();
+router.use(protect);
+router.get('/:type',listRecords);
+router.post('/:type',authorize('Admin','HR','Manager'),createRecord);
+router.patch('/:type/:id',authorize('Admin','HR','Manager'),updateRecord);
+router.delete('/:type/:id',authorize('Admin','HR'),deleteRecord);
+export default router;
