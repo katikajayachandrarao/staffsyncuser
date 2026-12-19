@@ -138,3 +138,6 @@ The first Admin account now requires `BOOTSTRAP_ADMIN_SECRET` in Vercel API proj
 This remains an MVP. The API now omits salary from employee profile responses, restricts employee directory and payroll endpoints by role, and limits employee dashboard leave details to their own requests. It still needs rate limiting, audit logging, account recovery, more granular authorization, stronger validation, and an independent security review. Do not use real employee, payroll, attendance, or performance data until that work is complete.
 
 >>>>>>> 9073f58b545fc1a8bc46b8a32937a234a315cfbd
+## Project Demo Video
+
+[Watch StaffSync Demo Video](PASTE_GOOGLE_DRIVE_LINK_HERE)
