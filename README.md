@@ -140,4 +140,4 @@ This remains an MVP. The API now omits salary from employee profile responses, r
 >>>>>>> 9073f58b545fc1a8bc46b8a32937a234a315cfbd
 ## Project Demo Video
 
-[Watch StaffSync Demo Video](https://drive.google.com/file/d/1v5P779NhIPZAvcyhYj3ko-smCMZcm35r/view?usp=drive_link)
+[Watch StaffSync Demo Video](https://drive.google.com/file/d/1s6VFUXUkZG8f1klLerHhVu8lGpvz4Q-i/view?usp=sharing)
